@@ -1,0 +1,145 @@
+package boofcvswt;
+
+import java.util.stream.IntStream;
+
+import ij.CompositeImage;
+import ij.ImagePlus;
+import ij.ImageStack;
+import ij.process.ByteProcessor;
+import ij.process.ColorProcessor;
+import ij.process.FloatProcessor;
+import ij.process.ImageProcessor;
+import ij.process.LUT;
+import ij.process.ShortProcessor;
+
+/**
+ * Projects an image (all slices, all types) with a homography into a new image. Pixels outside
+ * the source are 0 (NaN in 32-bit images).
+ */
+public final class Warp {
+
+	public static final String[] INTERPOLATIONS = { "Bilinear", "Nearest neighbor" };
+
+	private Warp() {
+	}
+
+	/**
+	 * @param toOutput the transform of the source pixel coordinates to the output pixel coordinates
+	 * @param bilinear bilinear interpolation, else the nearest neighbor
+	 */
+	public static ImagePlus apply(ImagePlus src, Homography toOutput, int width, int height, boolean bilinear, String title) {
+		Homography inv = toOutput.inverse();
+		/* the side of the vanishing line where the source is (the sign of w at its center) */
+		double[] c = toOutput.apply(src.getWidth() / 2.0, src.getHeight() / 2.0);
+		double side = Math.signum(inv.w(c[0], c[1]));
+		ImageStack in = src.getStack();
+		ImageStack out = new ImageStack(width, height);
+		int n = in.getSize();
+		for (int s = 1; s <= n; s++) {
+			out.addSlice(in.getSliceLabel(s), warp(in.getProcessor(s), inv, side, width, height, bilinear));
+			if (n > 1) {
+				ij.IJ.showProgress(s, n);
+			}
+		}
+		ImagePlus imp = src.createImagePlus();
+		imp.setTitle(title);
+		imp.setStack(out, src.getNChannels(), src.getNSlices(), src.getNFrames());
+		if (src.isComposite() && src.getNChannels() > 1) {
+			CompositeImage ci = new CompositeImage(imp, ((CompositeImage) src).getMode());
+			ci.setLuts(((CompositeImage) src).getLuts());
+			imp = ci;
+		} else {
+			ImageProcessor ip = src.getProcessor();
+			LUT lut = ip.getLut();
+			if (lut != null && !(ip instanceof ColorProcessor)) {
+				imp.getProcessor().setLut(lut);
+			}
+			imp.setDisplayRange(ip.getMin(), ip.getMax());
+		}
+		return imp;
+	}
+
+	static ImageProcessor warp(ImageProcessor ip, Homography inv, double side, int width, int height, boolean bilinear) {
+		int w = ip.getWidth(), h = ip.getHeight();
+		double[] m = inv.m;
+		Object pixels = ip.getPixels();
+		ImageProcessor out;
+		Object dst;
+		if (ip instanceof ByteProcessor) {
+			out = new ByteProcessor(width, height);
+		} else if (ip instanceof ShortProcessor) {
+			out = new ShortProcessor(width, height);
+		} else if (ip instanceof FloatProcessor) {
+			out = new FloatProcessor(width, height);
+		} else {
+			out = new ColorProcessor(width, height);
+		}
+		dst = out.getPixels();
+		IntStream.range(0, height).parallel().forEach(y -> {
+			double v = y + 0.5;
+			for (int x = 0; x < width; x++) {
+				double u = x + 0.5;
+				double ww = m[6] * u + m[7] * v + m[8];
+				/* index coordinates of the source (pixel centers at integers) */
+				double sx = (m[0] * u + m[1] * v + m[2]) / ww - 0.5, sy = (m[3] * u + m[4] * v + m[5]) / ww - 0.5;
+				int i = y * width + x;
+				boolean inside = ww * side > 0 && sx >= -0.5 && sy >= -0.5 && sx <= w - 0.5 && sy <= h - 0.5;
+				if (pixels instanceof byte[] b) {
+					((byte[]) dst)[i] = inside ? (byte) Math.min(255, (int) (sample(b, w, h, sx, sy, bilinear) + 0.5)) : 0;
+				} else if (pixels instanceof short[] sh) {
+					((short[]) dst)[i] = inside ? (short) Math.min(65535, (int) (sample(sh, w, h, sx, sy, bilinear) + 0.5)) : 0;
+				} else if (pixels instanceof float[] f) {
+					((float[]) dst)[i] = inside ? (float) sample(f, w, h, sx, sy, bilinear) : Float.NaN;
+				} else {
+					((int[]) dst)[i] = inside ? sampleRgb((int[]) pixels, w, h, sx, sy, bilinear) : 0;
+				}
+			}
+		});
+		return out;
+	}
+
+	private static double value(Object a, int i) {
+		if (a instanceof byte[] b) {
+			return b[i] & 0xff;
+		}
+		if (a instanceof short[] s) {
+			return s[i] & 0xffff;
+		}
+		return ((float[]) a)[i];
+	}
+
+	private static double sample(Object a, int w, int h, double x, double y, boolean bilinear) {
+		if (!bilinear) {
+			int ix = Math.min(w - 1, Math.max(0, (int) Math.round(x))), iy = Math.min(h - 1, Math.max(0, (int) Math.round(y)));
+			return value(a, iy * w + ix);
+		}
+		x = Math.min(w - 1, Math.max(0, x));
+		y = Math.min(h - 1, Math.max(0, y));
+		int x0 = Math.min((int) x, w - 2 < 0 ? 0 : w - 2), y0 = Math.min((int) y, h - 2 < 0 ? 0 : h - 2);
+		int x1 = Math.min(x0 + 1, w - 1), y1 = Math.min(y0 + 1, h - 1);
+		double fx = x - x0, fy = y - y0;
+		double top = value(a, y0 * w + x0) * (1 - fx) + value(a, y0 * w + x1) * fx;
+		double bottom = value(a, y1 * w + x0) * (1 - fx) + value(a, y1 * w + x1) * fx;
+		return top * (1 - fy) + bottom * fy;
+	}
+
+	private static int sampleRgb(int[] a, int w, int h, double x, double y, boolean bilinear) {
+		if (!bilinear) {
+			int ix = Math.min(w - 1, Math.max(0, (int) Math.round(x))), iy = Math.min(h - 1, Math.max(0, (int) Math.round(y)));
+			return a[iy * w + ix];
+		}
+		x = Math.min(w - 1, Math.max(0, x));
+		y = Math.min(h - 1, Math.max(0, y));
+		int x0 = Math.min((int) x, Math.max(0, w - 2)), y0 = Math.min((int) y, Math.max(0, h - 2));
+		int x1 = Math.min(x0 + 1, w - 1), y1 = Math.min(y0 + 1, h - 1);
+		double fx = x - x0, fy = y - y0;
+		int p00 = a[y0 * w + x0], p01 = a[y0 * w + x1], p10 = a[y1 * w + x0], p11 = a[y1 * w + x1];
+		int rgb = 0;
+		for (int shift = 16; shift >= 0; shift -= 8) {
+			double top = (p00 >> shift & 0xff) * (1 - fx) + (p01 >> shift & 0xff) * fx;
+			double bottom = (p10 >> shift & 0xff) * (1 - fx) + (p11 >> shift & 0xff) * fx;
+			rgb |= Math.min(255, (int) (top * (1 - fy) + bottom * fy + 0.5)) << shift;
+		}
+		return rgb;
+	}
+}

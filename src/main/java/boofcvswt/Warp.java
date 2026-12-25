@@ -13,8 +13,8 @@ import ij.process.LUT;
 import ij.process.ShortProcessor;
 
 /**
- * Projects an image (all slices, all types) with a homography into a new image. Pixels outside
- * the source are 0 (NaN in 32-bit images).
+ * Projects an image (all slices, all types) with a homography or another mapping into a new image.
+ * Pixels outside the source are 0 (NaN in 32-bit images).
  */
 public final class Warp {
 
@@ -32,11 +32,33 @@ public final class Warp {
 		/* the side of the vanishing line where the source is (the sign of w at its center) */
 		double[] c = toOutput.apply(src.getWidth() / 2.0, src.getHeight() / 2.0);
 		double side = Math.signum(inv.w(c[0], c[1]));
+		double[] m = inv.m;
+		return apply(src, (u, v, p) -> {
+			double ww = m[6] * u + m[7] * v + m[8];
+			p[0] = (m[0] * u + m[1] * v + m[2]) / ww;
+			p[1] = (m[3] * u + m[4] * v + m[5]) / ww;
+			return ww * side > 0;
+		}, width, height, bilinear, title);
+	}
+
+	/**
+	 * The source position of an output position (both in pixel coordinates with the origin at
+	 * the upper left corner of the image, the first pixel center at 0.5).
+	 */
+	@FunctionalInterface
+	public interface Mapping {
+
+		/** @return false if the output position has no source */
+		boolean source(double u, double v, double[] p);
+	}
+
+	/** Resamples all slices: each output pixel takes the value at its source position. */
+	public static ImagePlus apply(ImagePlus src, Mapping map, int width, int height, boolean bilinear, String title) {
 		ImageStack in = src.getStack();
 		ImageStack out = new ImageStack(width, height);
 		int n = in.getSize();
 		for (int s = 1; s <= n; s++) {
-			out.addSlice(in.getSliceLabel(s), warp(in.getProcessor(s), inv, side, width, height, bilinear));
+			out.addSlice(in.getSliceLabel(s), warp(in.getProcessor(s), map, width, height, bilinear));
 			if (n > 1) {
 				ij.IJ.showProgress(s, n);
 			}
@@ -59,9 +81,8 @@ public final class Warp {
 		return imp;
 	}
 
-	static ImageProcessor warp(ImageProcessor ip, Homography inv, double side, int width, int height, boolean bilinear) {
+	static ImageProcessor warp(ImageProcessor ip, Mapping map, int width, int height, boolean bilinear) {
 		int w = ip.getWidth(), h = ip.getHeight();
-		double[] m = inv.m;
 		Object pixels = ip.getPixels();
 		ImageProcessor out;
 		Object dst;
@@ -77,13 +98,13 @@ public final class Warp {
 		dst = out.getPixels();
 		IntStream.range(0, height).parallel().forEach(y -> {
 			double v = y + 0.5;
+			double[] p = new double[2];
 			for (int x = 0; x < width; x++) {
-				double u = x + 0.5;
-				double ww = m[6] * u + m[7] * v + m[8];
+				boolean valid = map.source(x + 0.5, v, p);
 				/* index coordinates of the source (pixel centers at integers) */
-				double sx = (m[0] * u + m[1] * v + m[2]) / ww - 0.5, sy = (m[3] * u + m[4] * v + m[5]) / ww - 0.5;
+				double sx = p[0] - 0.5, sy = p[1] - 0.5;
 				int i = y * width + x;
-				boolean inside = ww * side > 0 && sx >= -0.5 && sy >= -0.5 && sx <= w - 0.5 && sy <= h - 0.5;
+				boolean inside = valid && sx >= -0.5 && sy >= -0.5 && sx <= w - 0.5 && sy <= h - 0.5;
 				if (pixels instanceof byte[] b) {
 					((byte[]) dst)[i] = inside ? (byte) Math.min(255, (int) (sample(b, w, h, sx, sy, bilinear) + 0.5)) : 0;
 				} else if (pixels instanceof short[] sh) {

@@ -64,15 +64,42 @@ format of OpenCV (`camera_matrix`, `distortion_coefficients`, principal point wi
 the first pixel at 0), which other programs read too, and can be copied as this text to the
 clipboard, e.g. to paste it into the lens fields of a camera or orthorectification dialog.
 
+### Calibrate Lens from Lines...
+
+Measures the radial lens distortion from a single photo, without a checkerboard: draw segmented
+lines (at least 3 points each, more on strongly bent parts) along edges that are straight in the
+scene, e.g. field borders, roads, walls or rows, and add them to the ROI Manager (key t). Long
+lines near the image edges and corners, in different directions, determine the distortion best;
+straight lines with two points are left out (they show no bending). Typical use: drone and action
+cameras with a strong barrel ("fisheye") distortion.
+
+The radial coefficients k1 (optionally k2, k3) of the Brown-Conrady model and optionally the
+distortion center are fitted so that the lines become straight ("plumb line" method,
+Levenberg-Marquardt: first with an explicit undistortion polynomial, then with the model itself).
+Lines do not determine the focal length: the calibration uses half of the image diagonal as
+focal length, and only the distortion is meaningful. The log shows the straightness of the lines
+before and after the correction (RMS distance to a straight line, in pixels of the photo) and a
+table lists it for each line, so that lines which are not straight in the scene can be removed.
+The image can be undistorted with the corrected lines as overlay. Optionally the corrected lines
+are also made horizontal and vertical (the perspective of a tilted camera, as in "Rectify by
+Lines": at least two lines of a direction), in the same resampling. The result is the largest
+rectangle without empty areas (rectilinear: for a strong barrel distortion wider than the photo),
+the whole image (larger) or the same size with the borders cropped. The calibration is saved and copied like the one from the
+checkerboard, so that "Undistort with Calibration" corrects further photos of the same camera and
+mode. For a strong distortion, k1 and k2 (the default) are usually needed: k1 alone folds back
+before the image corners.
+
 ### Undistort with Calibration...
 
 Removes the lens distortion of the current image (all slices) with a calibration file of OpenCV
-(YAML, e.g. from "Calibrate Lens from Checkerboard"). The image keeps its size and principal
-point; an image of another size with the same aspect ratio (e.g. a reduced copy) is corrected
-with the scaled calibration.
+(YAML, e.g. from "Calibrate Lens from Checkerboard" or "Calibrate Lens from Lines"). The result
+is the largest rectangle without empty areas, the whole image (larger, at most 4 times the
+pixels) or keeps the size of the image (the borders of a barrel distortion are cropped); an image of another size with the same aspect ratio
+(e.g. a reduced copy) is corrected with the scaled calibration.
 
 All tools transform all slices of a stack (8-bit, 16-bit, 32-bit, RGB, composite), with bilinear
-or nearest neighbor interpolation; pixels outside the source are 0 (NaN in 32-bit images). The
+or nearest neighbor interpolation (8-bit images with a color palette, e.g. palette PNGs, are
+interpolated as RGB); pixels outside the source are 0 (NaN in 32-bit images). The
 transform of the source pixels to the result pixels is stored in the result as the property
 `Homography` (nine numbers, row by row; macro: `Property.get("Homography")`). The tools can be
 recorded as macros.
@@ -119,6 +146,22 @@ barrel distortion, rendered with the distortion model of BoofCV, with blur and n
 | Undistorted photo: the corners of the board on straight rows | within 0.11 px |
 | Detection on copies reduced to 800 px | focal length within 0.05 % |
 | YAML of OpenCV (own files and the calibration sample of OpenCV) | read back unchanged |
+
+`src/test/java/boofcvswt/LineCalibrationCheck.java` checks the calibration from lines with 11 synthetic
+lines straight in the scene (horizontal, vertical, oblique, 12 points each), bent by a strong barrel
+distortion (2352 x 1568, k1 -0.32, k2 0.07, up to 52 px RMS away from a straight line):
+
+| Check | Result |
+|---|---|
+| k1, k2, points with 0.3 px noise | straight within 0.33 px, k1 and k2 within 1e-4, correction within 1.2 px of the true one |
+| Without noise | straight within 1e-12 px, the true correction within 1e-11 px |
+| Distortion center shifted by 29 px, fitted | center within 0.6 px, straight within 0.28 px (with the image center: 2.5 px) |
+| k1 only | k1 within 2e-4 |
+| Too few points, distortion that folds back inside the image | refused |
+| Whole undistorted image | the source values at the undistorted positions, within 0.001 |
+| 8-bit image with a color palette | interpolated as RGB (no mixed palette indexes) |
+| Tilted camera (converging grid lines), lens and perspective | lines straight within 1e-11 px and within 1e-13 deg of the image axes |
+| Largest rectangle without empty areas (with and without the perspective) | no empty pixels |
 
 ## License
 

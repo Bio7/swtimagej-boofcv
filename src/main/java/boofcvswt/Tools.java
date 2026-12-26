@@ -2,6 +2,7 @@ package boofcvswt;
 
 import java.awt.Color;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import boofcv.struct.image.GrayF32;
@@ -48,6 +49,47 @@ final class Tools {
 			}
 		}
 		return segs;
+	}
+
+	/**
+	 * The lines of the selection and of the ROI Manager as point lists {x, y} (pixel coordinates
+	 * with the origin at the upper left corner of the image): segmented and freehand lines with
+	 * their points, straight lines with their two end points. Duplicates are left out.
+	 */
+	static List<double[][]> polylines(ImagePlus imp) {
+		List<Roi> rois = new ArrayList<>();
+		if (imp.getRoi() != null) {
+			rois.add(imp.getRoi());
+		}
+		RoiManager rm = RoiManager.getInstance();
+		if (rm != null) {
+			for (Roi r : rm.getRoisAsArray()) {
+				rois.add(r);
+			}
+		}
+		List<double[][]> out = new ArrayList<>();
+		for (Roi r : rois) {
+			double[][] pts;
+			if (r.getType() == Roi.LINE && r instanceof Line l) {
+				pts = new double[][] { { l.x1d, l.y1d }, { l.x2d, l.y2d } };
+			} else if (r.getType() == Roi.POLYLINE || r.getType() == Roi.FREELINE) {
+				FloatPolygon p = r.getFloatPolygon();
+				pts = new double[p.npoints][];
+				for (int i = 0; i < p.npoints; i++) {
+					pts[i] = new double[] { p.xpoints[i], p.ypoints[i] };
+				}
+			} else {
+				continue;
+			}
+			boolean dup = false;
+			for (double[][] o : out) {
+				dup |= Arrays.deepEquals(o, pts);
+			}
+			if (!dup) {
+				out.add(pts);
+			}
+		}
+		return out;
 	}
 
 	private static void add(List<double[]> segs, double[] seg) {

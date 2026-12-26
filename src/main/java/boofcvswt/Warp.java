@@ -57,8 +57,12 @@ public final class Warp {
 		ImageStack in = src.getStack();
 		ImageStack out = new ImageStack(width, height);
 		int n = in.getSize();
+		/* indexed colors (8-bit with a color table, e.g. a palette PNG): interpolated as RGB, not as indexes */
+		ImageProcessor first = src.getProcessor();
+		boolean indexed = bilinear && !src.isComposite() && first instanceof ByteProcessor && first.isColorLut() && !first.isPseudoColorLut();
 		for (int s = 1; s <= n; s++) {
-			out.addSlice(in.getSliceLabel(s), warp(in.getProcessor(s), map, width, height, bilinear));
+			ImageProcessor ip = in.getProcessor(s);
+			out.addSlice(in.getSliceLabel(s), warp(indexed ? ip.convertToRGB() : ip, map, width, height, bilinear));
 			if (n > 1) {
 				ij.IJ.showProgress(s, n);
 			}
@@ -70,7 +74,7 @@ public final class Warp {
 			CompositeImage ci = new CompositeImage(imp, ((CompositeImage) src).getMode());
 			ci.setLuts(((CompositeImage) src).getLuts());
 			imp = ci;
-		} else {
+		} else if (!indexed) {
 			ImageProcessor ip = src.getProcessor();
 			LUT lut = ip.getLut();
 			if (lut != null && !(ip instanceof ColorProcessor)) {

@@ -44,6 +44,41 @@ finds the perspective transform with RANSAC; the matches that agree give the fin
 (least squares). The aligned image has the size, the calibration and the properties of the
 reference, e.g. its georeference. The matched points can be shown as point selections.
 
+### Stitch Images by Features...
+
+Stitches overlapping images to one image: photos, panoramas of a flat scene, aerial photos, scanned
+or microscope tiles. The images are all open images or the files of a folder (JPEG, TIFF, PNG),
+sorted by name (photo_2 before photo_10).
+
+1. BoofCV finds SIFT or SURF features in each image (on copies reduced to 1600 pixels by default).
+2. All pairs are matched (best to second best ratio 0.8), or only neighbours in the order (e.g. 1
+   for a strip of photos). RANSAC finds the matches that agree; the transform of the pair is the
+   least squares fit of these matches.
+3. The pairs with the most matches join all images (a maximum spanning tree), from the image with
+   the shortest paths to all others: the reference, whose pixels stay as they are.
+4. All overlaps are adjusted together (Levenberg-Marquardt of all transforms, a bundle adjustment
+   of the plane). The differences are measured in the images themselves, so shrinking an image
+   does not hide them. This removes the errors that add up along chains of images.
+5. A gain for each image balances the brightness of the matched points; the overlaps are feathered,
+   joined at the seams nearest to the image centres, or the first or last image is on top.
+
+The transform can be a shift (scanned tiles), a shift with rotation and scale, an affine or a
+perspective transform (photos). Stacks and hyperstacks of the same size are aligned on their
+current planes, and all planes are stitched with the same transforms (LUTs and calibration of the
+reference). The table "Stitching" lists the images, their overlaps, matches, tie points and gains;
+the Log gives the RMS of the matches before and after the adjustment.
+
+### Add Tie Points for Stitching...
+
+Tie points correct or replace the features: set a point selection (multi-point tool) in two
+overlapping images at the same places in the same order (point 1 in both images is the same place)
+and add them. They are stored in the first image (property "Stitching tie points", saved with a
+TIFF) and shown as yellow crosses. Stitch Images uses them with a ten times higher weight than a
+match and they join images without matching features (blurred, flat, repetitive). One tie point
+gives a shift, two a shift, rotation and scale, three an affine transform; a perspective transform
+of tie points alone needs at least 8 per overlap. Spread the points over the overlap: points close
+together leave the rotation and the scale uncertain. With few tie points choose a simpler transform.
+
 ### Calibrate Lens from Checkerboard...
 
 Measures the lens of a camera from 10 to 20 photos of a flat checkerboard: the focal lengths, the
@@ -133,6 +168,22 @@ path):
 | Rectangle (corners in any order) | all window corners at their metric position within 1e-8 px |
 | Auto Upright on the pixels (lines tilted up to 6.6°) | all grid lines within 0.3° |
 | Register to Reference, SIFT and SURF (with noise) | window corners back on the reference within 0.1 px |
+
+`src/test/java/boofcvswt/StitchCheck.java` checks the stitching with photos of a synthetic texture
+(8 photos in a 2 x 4 grid, 900 x 700, each with a known rotation, scale, perspective and
+brightness) and 6 scanned tiles (shifts only). The error is the largest distance to the true
+position in the overlaps:
+
+| Check | Result |
+|---|---|
+| SIFT, pairs only (chained transforms) | 1.2 px, image corners 2.2 px |
+| SIFT, all overlaps adjusted | 1.2 px, image corners 1.3 px (RMS of the matches 0.47 -> 0.41 px) |
+| SURF, adjusted, seams | 1.7 px |
+| Tie points only (10 per overlap, 0.3 px noise), perspective | 6.8 px |
+| SIFT and tie points, one photo without features (blurred) | placed by its tie points, 2.0 px (without them not placed) |
+| Stacks (3 planes) | stitched plane by plane |
+| Tiles, SIFT, shift | 0.02 px |
+| Tiles, 4 tie points per overlap, shift / rotation and scale | 0.31 px / 0.71 px |
 
 `src/test/java/boofcvswt/CalibrationCheck.java` checks the lens calibration with 18 synthetic photos
 of a checkerboard (1280 x 960) taken by a camera with a known lens (focal length 1100 px, strong

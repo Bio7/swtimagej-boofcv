@@ -188,7 +188,7 @@ public class Register_To_Reference implements PlugIn {
 		return r;
 	}
 
-	private static DetectDescribePoint<GrayF32, TupleDesc_F64> detector(boolean sift, int maxFeatures) {
+	static DetectDescribePoint<GrayF32, TupleDesc_F64> detector(boolean sift, int maxFeatures) {
 		if (sift) {
 			ConfigCompleteSift c = new ConfigCompleteSift();
 			c.detector.maxFeaturesAll = maxFeatures;
@@ -200,7 +200,7 @@ public class Register_To_Reference implements PlugIn {
 	}
 
 	/* The features of an image; the positions in pixel coordinates of the full image */
-	private static DogArray<TupleDesc_F64> describe(DetectDescribePoint<GrayF32, TupleDesc_F64> dd, GrayF32 g, double scale, List<Point2D_F64> points) {
+	static DogArray<TupleDesc_F64> describe(DetectDescribePoint<GrayF32, TupleDesc_F64> dd, GrayF32 g, double scale, List<Point2D_F64> points) {
 		dd.detect(g);
 		DogArray<TupleDesc_F64> desc = new DogArray<>(dd::createDescription);
 		for (int i = 0; i < dd.getNumberOfFeatures(); i++) {

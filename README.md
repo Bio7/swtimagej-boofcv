@@ -65,7 +65,9 @@ sorted by name (photo_2 before photo_10).
 The transform can be a shift (scanned tiles), a shift with rotation and scale, an affine or a
 perspective transform (photos). Stacks and hyperstacks of the same size are aligned on their
 current planes, and all planes are stitched with the same transforms (LUTs and calibration of the
-reference). The table "Stitching" lists the images, their overlaps, matches, tie points and gains;
+reference). There is no alignment in depth: slice k of each stack is joined with slice k of the
+others, so stacks whose depths are offset (e.g. 3D tile scans with a focus drift) need a 3D shift
+alignment of the tiles first. The table "Stitching" lists the images, their overlaps, matches, tie points and gains;
 the Log gives the RMS of the matches before and after the adjustment.
 
 ### Add Tie Points for Stitching...

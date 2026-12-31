@@ -134,7 +134,8 @@ jobs:
           so other jars in \`plugins/jars\` don't interfere.
 
           **Tools:** Rectify by Lines or Rectangle, Auto Upright, Register to Reference (SIFT/SURF),
-          Calibrate Lens from Checkerboard (OpenCV YAML, file or clipboard), Undistort with Calibration.
+          Stitch Images by Features (with tie points as manual corrections), Calibrate Lens from
+          Checkerboard (OpenCV YAML, file or clipboard), Calibrate Lens from Lines, Undistort with Calibration.
 
           License of the plugin: EPL-2.0. The libraries in the jar (BoofCV, DDogleg, EJML, GeoRegression)
           are Apache-2.0, see THIRD-PARTY-NOTICES.md.
